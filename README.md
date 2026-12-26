@@ -2,6 +2,12 @@
 
 A Windows 11 Fluent-styled combined **Notification Center** and **collapsible Calendar** applet with a stacked taskbar clock for the **Cinnamon** desktop environment, combining Cinnamon's built-in `calendar@cinnamon.org` and `notifications@cinnamon.org`.
 
+## Screenshots
+
+| Expanded Calendar & Notifications | Collapsed Calendar |
+| :---: | :---: |
+| ![Expanded Calendar and Notifications](screenshots/Screenshot%20from%202026-12-26%2012-59-37.png) | ![Collapsed Calendar](screenshots/Screenshot%20from%202026-12-26%2012-59-46.png) |
+
 ## Features
 
 - **Windows 11 Stacked Flyout:** Two floating rounded Fluent 2 cards snapped to the screen edge—**Notifications** on top and a **collapsible Calendar** on the bottom—matching **Eleven Menu**, **Fluent Window List**, and **Fluent Tray & Controls** in both Dark and Light themes.
