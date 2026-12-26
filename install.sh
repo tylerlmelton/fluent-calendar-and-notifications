@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-UUID="fluent-calendar@tylerlmelton"
+UUID="fluent-calendar-and-notifications@tylerlmelton"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEST_PARENT="${HOME}/.local/share/cinnamon/applets"
 DEST_DIR="${DEST_PARENT}/${UUID}"
@@ -44,6 +44,6 @@ fi
 echo ""
 echo "Next steps:"
 echo "  1. Open System Settings -> Applets -> Manage"
-echo "  2. Find 'Fluent Calendar' and click '+' to add it to your panel"
-echo "  3. (Optional) Remove the built-in Calendar applet to avoid duplicates"
+echo "  2. Find 'Fluent Calendar & Notifications' and click '+' to add it to your panel"
+echo "  3. (Recommended) Remove the built-in Calendar and Notifications applets to avoid duplicates"
 echo "  4. Press Alt+F2, type 'r', and hit Enter to reload Cinnamon on X11 if needed"

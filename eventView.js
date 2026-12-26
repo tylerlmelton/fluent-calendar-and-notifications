@@ -323,7 +323,7 @@ var EventsManager = class EventsManager {
 
     start_events() {
         if (this._calendar_server == null) {
-            log("fluent-calendar@tylerlmelton: Calendar events supported.")
+            log("fluent-calendar-and-notifications@tylerlmelton: Calendar events supported.")
 
             Cinnamon.CalendarServerProxy.new_for_bus(
                 Gio.BusType.SESSION,
@@ -337,7 +337,7 @@ var EventsManager = class EventsManager {
     }
 
     log_dbus_error(e) {
-        global.logError(`fluent-calendar@tylerlmelton: Could not check for calendar event support: ${e.toString()}`);
+        global.logError(`fluent-calendar-and-notifications@tylerlmelton: Could not check for calendar event support: ${e.toString()}`);
     }
 
     _calendar_server_ready(obj, res) {

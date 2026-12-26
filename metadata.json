@@ -1,8 +1,8 @@
 {
- "uuid": "fluent-calendar@tylerlmelton",
- "name": "Fluent Calendar",
- "version": "1.0.0",
- "description": "A Windows 11 Fluent-style Cinnamon calendar applet",
+ "uuid": "fluent-calendar-and-notifications@tylerlmelton",
+ "name": "Fluent Calendar & Notifications",
+ "version": "1.1.0",
+ "description": "A Windows 11 Fluent-style combined calendar and notification center applet for Cinnamon",
  "icon": "gnome-calendar",
  "max-instances": -1
 }

@@ -9,6 +9,10 @@ const Pango = imports.gi.Pango;
 const St = imports.gi.St;
 const Util = imports.misc.util;
 const PopupMenu = imports.ui.popupMenu;
+const Mainloop = imports.mainloop;
+const MessageTray = imports.ui.messageTray;
+const Urgency = imports.ui.messageTray.Urgency;
+const NotificationDestroyedReason = imports.ui.messageTray.NotificationDestroyedReason;
 let LoginManager = null;
 try {
     LoginManager = imports.misc.loginManager;
@@ -18,10 +22,9 @@ try {
 const Settings = imports.ui.settings;
 const CinnamonDesktop = imports.gi.CinnamonDesktop;
 const Main = imports.ui.main;
-const Separator = imports.ui.separator;
 
 const Extension = imports.ui.extension;
-const UUID = 'fluent-calendar@tylerlmelton';
+const UUID = 'fluent-calendar-and-notifications@tylerlmelton';
 const Me = (typeof Extension.getCurrentExtension === 'function')
     ? Extension.getCurrentExtension()
     : { imports: imports.ui.appletManager.applets[UUID] };
@@ -29,9 +32,27 @@ const Me = (typeof Extension.getCurrentExtension === 'function')
 const Calendar = Me.imports.calendar;
 const EventView = Me.imports.eventView;
 
-const DAY_FORMAT = CinnamonDesktop.WallClock.lctime_format("cinnamon", "%A");
-const DATE_FORMAT_SHORT = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("%B %-e, %Y"));
+const DATE_FORMAT_HEADER = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("%A, %B %-e"));
 const DATE_FORMAT_FULL = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("%A, %B %-e, %Y"));
+
+function formatNotificationTime(origTime, use24h) {
+    if (!origTime) return '';
+    let now = new Date();
+    let diff = Math.floor((now.getTime() - origTime.getTime()) / 1000);
+    let str = use24h
+        ? origTime.toLocaleFormat('%x, %H:%M')
+        : origTime.toLocaleFormat('%x, %-I:%M %p');
+
+    if (diff <= 15) {
+        return _("Just now");
+    } else if (diff <= 59) {
+        return ngettext("%d second ago", "%d seconds ago", diff).format(diff);
+    } else if (diff <= 3540) {
+        let mins = Math.floor(diff / 60);
+        return ngettext("%d minute ago", "%d minutes ago", mins).format(mins);
+    }
+    return str;
+}
 
 /* Holds the clock label and latches its width: grows to any wider string, but
  * only snaps back down when the width drops by more than ~2 average character
@@ -40,8 +61,10 @@ const DATE_FORMAT_FULL = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("
  *
  * The latch is applied to the bin's own width request rather than the label,
  * otherwise the label's natural width could never shrink again. */
-const LatchedWidthBin = GObject.registerClass(
-class LatchedWidthBin extends St.Bin {
+const _gtypeSuffix = (global._fluentCalendarGTypeCounter = (global._fluentCalendarGTypeCounter || 0) + 1);
+const LatchedWidthBin = GObject.registerClass({
+    GTypeName: `FluentCalendarLatchedWidthBin_${_gtypeSuffix}`,
+}, class LatchedWidthBin extends St.Bin {
     _init(params) {
         super._init(params);
         this._latchedWidth = 0;
@@ -106,10 +129,22 @@ class CinnamonCalendarApplet extends Applet.Applet {
             this._willUnmount = false;
             this._portalSettings = null;
             this._portalColorSchemeId = 0;
+            this._isDarkTheme = true;
+
+            // Notifications state
+            this.notifications = [];
+            this._messageTraySignalId = 0;
+            this._notifSettings = null;
+            this._notifSettingsId = 0;
+            this._notificationsEnabled = true;
+            this._handledNotificationsRegistered = false;
+            this._criticalPulseId = 0;
+            this._criticalPulseOn = false;
 
             let isVertical = (orientation === St.Side.LEFT || orientation === St.Side.RIGHT);
             this.actor.set_style_class_name(isVertical ? 'fluent-calendar-slot vertical' : 'fluent-calendar-slot');
 
+            // Panel clock widgets
             this._clockLabel = new St.Label({
                 style_class: 'applet-label'
             });
@@ -141,11 +176,45 @@ class CinnamonCalendarApplet extends Applet.Applet {
             this._labelBin = new LatchedWidthBin({ x_fill: true });
             this._labelBin.set_child(this._clockContainer);
 
+            // Panel notification indicator (bell / DND icon on left of clock)
+            this._notifBadgeBox = new St.BoxLayout({
+                style_class: 'fluent-panel-notif-box',
+                vertical: false,
+                y_align: Clutter.ActorAlign.CENTER
+            });
+
+            this._panelDndIcon = new St.Icon({
+                icon_name: 'notifications-disabled-symbolic',
+                icon_type: St.IconType.SYMBOLIC,
+                style_class: 'fluent-panel-notif-icon fluent-panel-dnd-icon',
+                icon_size: 14
+            });
+            this._panelDndIcon.hide();
+
+            this._panelNotifIcon = new St.Icon({
+                icon_name: 'preferences-system-notifications-symbolic',
+                icon_type: St.IconType.SYMBOLIC,
+                style_class: 'fluent-panel-notif-icon',
+                icon_size: 14
+            });
+            this._panelNotifIcon.hide();
+
+            this._notifBadgeBox.add_actor(this._panelDndIcon);
+            this._notifBadgeBox.add_actor(this._panelNotifIcon);
+            this._notifBadgeBox.hide();
+
             this._panelTile = new St.BoxLayout({
                 style_class: 'fluent-calendar-tile',
                 vertical: isVertical,
                 x_expand: true,
                 y_expand: true
+            });
+            this._panelTile.add(this._notifBadgeBox, {
+                expand: false,
+                x_fill: false,
+                x_align: St.Align.MIDDLE,
+                y_align: St.Align.MIDDLE,
+                y_fill: false
             });
             this._panelTile.add(this._labelBin, {
                 expand: true,
@@ -173,12 +242,9 @@ class CinnamonCalendarApplet extends Applet.Applet {
             });
 
             this._initPortalThemeWatcher();
-            this._updatePanelTheme();
+            this._initNotificationSettings();
 
-            this._initContextMenu();
-            this.menu.setCustomStyleClass('calendar-background fluent-calendar-menu');
-
-            this.settings = new Settings.AppletSettings(this, "fluent-calendar@tylerlmelton", this.instance_id);
+            this.settings = new Settings.AppletSettings(this, UUID, this.instance_id);
             this.desktop_settings = new Gio.Settings({ schema_id: "org.cinnamon.desktop.interface" });
 
             this.clock = new CinnamonDesktop.WallClock();
@@ -191,108 +257,25 @@ class CinnamonCalendarApplet extends Applet.Applet {
             this.events_manager.connect("events-manager-ready", this._events_manager_ready.bind(this));
             this.events_manager.connect("has-calendars-changed", this._has_calendars_changed.bind(this));
 
-            let box = new St.BoxLayout(
-                {
-                    style_class: 'calendar-main-box',
-                    vertical: false
-                }
-            );
-            this.menu.addActor(box);
+            this._initContextMenu();
+            this._buildFlyoutUI();
 
-            this.event_list = this.events_manager.get_event_list();
-            this.event_list.connect("launched-calendar", Lang.bind(this.menu, this.menu.toggle));
-
-            // hack to allow event list scrollbar to be dragged.
-            this.event_list.connect("start-pass-events", Lang.bind(this.menu, () => {
-                this.menu.passEvents = true;
-            }));
-            this.event_list.connect("stop-pass-events", Lang.bind(this.menu, () => {
-                this.menu.passEvents = false;
-            }));
-
-            box.add_actor(this.event_list.actor);
-
-            let calbox = new St.BoxLayout(
-                {
-                    vertical: true
-                }
-            );
-
-            this.go_home_button = new St.BoxLayout(
-                {
-                    style_class: "calendar-today-home-button",
-                    x_align: Clutter.ActorAlign.CENTER,
-                    reactive: true,
-                    vertical: true
-                }
-            );
-
-            this.go_home_button.connect("enter-event", Lang.bind(this, (actor, event) => {
-                actor.add_style_pseudo_class("hover");
-            }));
-
-            this.go_home_button.connect("leave-event", Lang.bind(this, (actor, event) => {
-                actor.remove_style_pseudo_class("hover");
-            }));
-
-            this.go_home_button.connect("button-press-event", Lang.bind(this, (actor, event) => {
-                if (event.get_button() == Clutter.BUTTON_PRIMARY) {
-                    return Clutter.EVENT_STOP;
-                }
-            }));
-
-            this.go_home_button.connect("button-release-event", Lang.bind(this, (actor, event) => {
-                if (event.get_button() == Clutter.BUTTON_PRIMARY) {
-                    // button immediately becomes non-reactive, so leave-event will never fire.
-                    actor.remove_style_pseudo_class("hover");
-                    this._resetCalendar();
-                    return Clutter.EVENT_STOP;
-                }
-            }));
-
-            calbox.add_actor(this.go_home_button);
-
-            // Calendar
-            this._day = new St.Label(
-                {
-                    style_class: "calendar-today-day-label"
-                }
-            );
-            this.go_home_button.add_actor(this._day);
-
-            // Date
-            this._date = new St.Label(
-                {
-                    style_class: "calendar-today-date-label"
-                }
-            );
-            this.go_home_button.add_actor(this._date);
-
-            this._calendar = new Calendar.Calendar(this.settings, this.events_manager);
-            this._calendar.connect("selected-date-changed", Lang.bind(this, this._updateClockAndDate));
-            calbox.add_actor(this._calendar.actor);
-
-            box.add_actor(calbox);
-
-            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-            let item = new PopupMenu.PopupMenuItem(_("Date and Time Settings"));
-            item.connect("activate", Lang.bind(this, this._onLaunchSettings));
-
-            this.menu.addMenuItem(item);
-
+            // Bind settings
             this.settings.bind("show-events", "show_events", this._onSettingsChanged);
+            this.settings.bind("calendar-collapsed", "calendar_collapsed", this._applyCalendarCollapsedState);
             this.settings.bind("stacked-date-format", "stacked_date_format", this._onSettingsChanged);
             this.settings.bind("lowercase-meridiem", "lowercase_meridiem", this._onSettingsChanged);
             this.settings.bind("use-custom-format", "use_custom_format", this._onSettingsChanged);
             this.settings.bind("custom-format", "custom_format", this._onSettingsChanged);
             this.settings.bind("custom-tooltip-format", "custom_tooltip_format", this._onSettingsChanged);
+            this.settings.bind("ignoreTransientNotifications", "ignoreTransientNotifications");
+            this.settings.bind("showEmptyNotificationIcon", "showEmptyNotificationIcon", this._updateNotificationUI);
+            this.settings.bind("showNewestFirst", "showNewestFirst", this._updateNotificationUI);
             this.settings.bind("keyOpen", "keyOpen", this._setKeybinding);
+            this.settings.bind("keyNotificationsOpen", "keyNotificationsOpen", this._setKeybinding);
+            this.settings.bind("keyClear", "keyClear", this._setKeybinding);
             this._setKeybinding();
 
-            /* FIXME: Add gobject properties to the WallClock class to allow easier access from
-             * its clients, and possibly a separate signal to notify of updates to these properties
-             * (though GObject "changed" would be sufficient.) */
             this._desktopSettingsIds = [
                 this.desktop_settings.connect("changed::clock-use-24h", () => this._onSettingsChanged()),
                 this.desktop_settings.connect("changed::clock-show-seconds", () => this._onSettingsChanged()),
@@ -324,57 +307,687 @@ class CinnamonCalendarApplet extends Applet.Applet {
                         }
                     );
                 } catch (e) {
-                    global.logError(`fluent-calendar@tylerlmelton: Failed to subscribe to PrepareForSleep: ${e}`);
+                    global.logError(`${UUID}: Failed to subscribe to PrepareForSleep: ${e}`);
                 }
             }
 
-            // Change the format string if the mouse is over the calender to account for the tooltip.
+            // Change the format string if the mouse is over the calendar to account for the tooltip.
             this._is_entered = false;
-            this.actor.connect('enter-event', Lang.bind(this, function (menu, event) {
+            this.actor.connect('enter-event', Lang.bind(this, function () {
                 this._is_entered = true;
                 this._updateFormatString();
-            }))
-            this.actor.connect('leave-event', Lang.bind(this, function (menu, event) {
+            }));
+            this.actor.connect('leave-event', Lang.bind(this, function () {
                 this._is_entered = false;
                 this.actor.remove_style_class_name('fluent-panel-pressed');
                 this._updateFormatString();
-            }))
+            }));
+
+            this._updatePanelTheme();
+            this._applyCalendarCollapsedState();
+            this._updateDndUI();
+            this._updateNotificationUI();
         }
         catch (e) {
             global.logError(e);
         }
     }
 
-    _setKeybinding() {
-        if (typeof Main.keybindingManager.addXletHotKey === 'function') {
-            Main.keybindingManager.addXletHotKey(this, "fluent-calendar-open", this.keyOpen, Lang.bind(this, this._openMenu));
-        } else {
-            Main.keybindingManager.addHotKey("fluent-calendar-open-" + this.instance_id, this.keyOpen, Lang.bind(this, this._openMenu));
+    _buildFlyoutUI() {
+        this._flyoutStack = new St.BoxLayout({
+            style_class: 'fluent-flyout-stack',
+            vertical: true,
+            width: 356,
+            clip_to_allocation: true
+        });
+        this.menu.addActor(this._flyoutStack);
+
+        // ====================================================================
+        // CARD 1: NOTIFICATIONS CARD (Windows 11 Notification Center)
+        // ====================================================================
+        this._notifCard = new St.BoxLayout({
+            style_class: 'fluent-card fluent-notif-card',
+            vertical: true,
+            width: 356,
+            clip_to_allocation: true
+        });
+
+        let notifHeader = new St.BoxLayout({
+            style_class: 'fluent-notif-header',
+            vertical: false,
+            style: 'padding: 13px 11px 10px 11px;'
+        });
+
+        this._notifTitleLabel = new St.Label({
+            style_class: 'fluent-notif-title',
+            text: _("Notifications"),
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        notifHeader.add(this._notifTitleLabel, {
+            expand: true,
+            x_fill: false,
+            x_align: St.Align.START,
+            y_align: St.Align.MIDDLE
+        });
+
+        let notifHeaderActions = new St.BoxLayout({
+            style_class: 'fluent-notif-header-actions',
+            vertical: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 6px;'
+        });
+
+        this._dndIcon = new St.Icon({
+            icon_name: 'notifications-disabled-symbolic',
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 15
+        });
+        this._dndButton = new St.Button({
+            style_class: 'fluent-icon-btn fluent-dnd-btn',
+            can_focus: true,
+            child: this._dndIcon
+        });
+        this._dndButton.connect('clicked', () => this._toggleDoNotDisturb());
+        notifHeaderActions.add_actor(this._dndButton);
+
+        this._clearAllButton = new St.Button({
+            style_class: 'fluent-pill-btn fluent-clear-btn',
+            can_focus: true,
+            label: _("Clear all")
+        });
+        this._clearAllButton.connect('clicked', () => this._clearAllNotifications());
+        this._clearAllButton.hide();
+        notifHeaderActions.add_actor(this._clearAllButton);
+
+        notifHeader.add(notifHeaderActions, {
+            expand: false,
+            x_align: St.Align.END,
+            y_align: St.Align.MIDDLE
+        });
+
+        this._notifCard.add(notifHeader, { expand: false, x_fill: true, y_fill: false });
+
+        // Scrollable notification list
+        this._notifBodyBin = new St.BoxLayout({
+            style_class: 'fluent-notif-body',
+            vertical: true,
+            x_expand: true,
+            y_expand: true
+        });
+
+        this._notificationbin = new St.BoxLayout({
+            style_class: 'fluent-notif-list',
+            vertical: true,
+            x_expand: true
+        });
+
+        this._notifScrollView = new St.ScrollView({
+            x_fill: true,
+            y_fill: true,
+            y_align: St.Align.START,
+            width: 354,
+            style_class: 'vfade fluent-notif-scroll'
+        });
+        this._notifScrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.NEVER);
+        this._notifScrollView.set_clip_to_allocation(true);
+        this._notifScrollView.add_actor(this._notificationbin);
+
+        let vscroll = this._notifScrollView.get_vscroll_bar();
+        vscroll.connect('scroll-start', () => {
+            this.menu.passEvents = true;
+        });
+        vscroll.connect('scroll-stop', () => {
+            this.menu.passEvents = false;
+        });
+
+        this._notifEmptyBox = new St.BoxLayout({
+            style_class: 'fluent-notif-empty-box',
+            vertical: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+            y_expand: true
+        });
+        this._notifEmptyLabel = new St.Label({
+            style_class: 'fluent-notif-empty-label',
+            text: _("No new notifications")
+        });
+        this._notifEmptySubLabel = new St.Label({
+            style_class: 'fluent-notif-empty-sub',
+            text: _("Do Not Disturb is on")
+        });
+        this._notifEmptySubLabel.hide();
+        this._notifEmptyBox.add(this._notifEmptyLabel, { x_align: St.Align.MIDDLE, x_fill: false });
+        this._notifEmptyBox.add(this._notifEmptySubLabel, { x_align: St.Align.MIDDLE, x_fill: false });
+
+        this._notifBodyBin.add(this._notifScrollView, { expand: true, x_fill: true, y_fill: true });
+        this._notifBodyBin.add(this._notifEmptyBox, { expand: true, x_fill: true, y_fill: true });
+        this._notifCard.add(this._notifBodyBin, { expand: true, x_fill: true, y_fill: true });
+
+        // ====================================================================
+        // CARD 2: CALENDAR CARD (Windows 11 Collapsible Calendar)
+        // ====================================================================
+        this._calCard = new St.BoxLayout({
+            style_class: 'fluent-card fluent-cal-card',
+            vertical: true,
+            width: 356,
+            clip_to_allocation: true
+        });
+
+        let calHeader = new St.BoxLayout({
+            style_class: 'fluent-cal-header',
+            vertical: false
+        });
+
+        this._dateHeaderLabel = new St.Label({
+            style_class: 'fluent-cal-date-title',
+            text: ''
+        });
+        this.go_home_button = new St.Button({
+            style_class: 'fluent-cal-date-btn',
+            can_focus: true,
+            child: this._dateHeaderLabel,
+            x_align: St.Align.START
+        });
+        this.go_home_button.connect('clicked', () => {
+            if (!this._calendar.todaySelected()) {
+                this._resetCalendar();
+            }
+        });
+        calHeader.add(this.go_home_button, {
+            expand: true,
+            x_fill: false,
+            x_align: St.Align.START,
+            y_align: St.Align.MIDDLE
+        });
+
+        this._collapseIcon = new St.Icon({
+            icon_name: 'pan-down-symbolic',
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 14
+        });
+        this._collapseButton = new St.Button({
+            style_class: 'fluent-icon-btn fluent-cal-collapse-btn',
+            can_focus: true,
+            child: this._collapseIcon
+        });
+        this._collapseButton.connect('clicked', () => {
+            this.calendar_collapsed = !this.calendar_collapsed;
+            this._applyCalendarCollapsedState();
+        });
+        calHeader.add(this._collapseButton, {
+            expand: false,
+            x_align: St.Align.END,
+            y_align: St.Align.MIDDLE
+        });
+
+        this._calCard.add_actor(calHeader);
+
+        // Collapsible calendar body (grid + optional events list)
+        this._calCollapsibleBox = new St.BoxLayout({
+            style_class: 'fluent-cal-body',
+            vertical: true
+        });
+
+        this._calendar = new Calendar.Calendar(this.settings, this.events_manager);
+        this._calendar.connect("selected-date-changed", Lang.bind(this, this._updateClockAndDate));
+        this._calCollapsibleBox.add_actor(this._calendar.actor);
+
+        this.event_list = this.events_manager.get_event_list();
+        this.event_list.connect("launched-calendar", Lang.bind(this.menu, this.menu.toggle));
+        this.event_list.connect("start-pass-events", Lang.bind(this.menu, () => {
+            this.menu.passEvents = true;
+        }));
+        this.event_list.connect("stop-pass-events", Lang.bind(this.menu, () => {
+            this.menu.passEvents = false;
+        }));
+
+        this._eventsWrapper = new St.BoxLayout({
+            style_class: 'fluent-events-wrapper',
+            vertical: true
+        });
+        this._eventsWrapper.add_actor(this.event_list.actor);
+        this._calCollapsibleBox.add_actor(this._eventsWrapper);
+
+        this._calCard.add_actor(this._calCollapsibleBox);
+
+        // Calendar Card Footer (Date & Time Settings + Notification Settings)
+        this._calFooter = new St.BoxLayout({
+            style_class: 'fluent-cal-footer',
+            vertical: false
+        });
+
+        let dateSettingsBox = new St.BoxLayout({ style_class: 'fluent-footer-btn-content' });
+        dateSettingsBox.add_actor(new St.Icon({
+            icon_name: 'preferences-system-time-symbolic',
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 14
+        }));
+        dateSettingsBox.add_actor(new St.Label({
+            text: _("Date & time settings"),
+            y_align: Clutter.ActorAlign.CENTER
+        }));
+        let dateSettingsBtn = new St.Button({
+            style_class: 'fluent-footer-btn',
+            can_focus: true,
+            child: dateSettingsBox
+        });
+        dateSettingsBtn.connect('clicked', () => this._onLaunchSettings());
+
+        let notifSettingsBtn = new St.Button({
+            style_class: 'fluent-footer-icon-btn',
+            can_focus: true,
+            child: new St.Icon({
+                icon_name: 'preferences-system-notifications-symbolic',
+                icon_type: St.IconType.SYMBOLIC,
+                icon_size: 14
+            })
+        });
+        notifSettingsBtn.connect('clicked', () => {
+            this.menu.close();
+            this.on_btn_open_notification_settings_clicked();
+        });
+
+        this._calFooter.add(dateSettingsBtn, {
+            expand: true,
+            x_fill: false,
+            x_align: St.Align.START,
+            y_align: St.Align.MIDDLE
+        });
+        this._calFooter.add(notifSettingsBtn, {
+            expand: false,
+            x_align: St.Align.END,
+            y_align: St.Align.MIDDLE
+        });
+
+        this._calCard.add_actor(this._calFooter);
+
+        // Stack order: Notifications on top, Calendar on bottom (Windows 11)
+        this._flyoutStack.add(this._notifCard, { expand: true, x_fill: true, y_fill: true });
+        this._flyoutStack.add(this._calCard, { expand: false, x_fill: true, y_fill: false });
+    }
+
+    _initNotificationSettings() {
+        try {
+            this._notifSettings = new Gio.Settings({ schema_id: 'org.cinnamon.desktop.notifications' });
+            this._notificationsEnabled = this._notifSettings.get_boolean('display-notifications');
+            this._notifSettingsId = this._notifSettings.connect('changed::display-notifications', () => {
+                this._notificationsEnabled = this._notifSettings.get_boolean('display-notifications');
+                this._updateDndUI();
+                this._updateNotificationUI();
+            });
+        } catch (e) {
+            global.logError(`${UUID}: Failed to initialize notification settings: ${e}`);
+            this._notifSettings = null;
+            this._notificationsEnabled = true;
         }
     }
 
-    _clockNotify(obj, pspec, data) {
+    _toggleDoNotDisturb() {
+        if (!this._notifSettings) return;
+        let nextEnabled = !this._notificationsEnabled;
+        this._notifSettings.set_boolean('display-notifications', nextEnabled);
+    }
+
+    _updateDndUI() {
+        let dndOn = !this._notificationsEnabled;
+        if (this._dndButton) {
+            if (dndOn) {
+                this._dndButton.add_style_class_name('fluent-dnd-active');
+            } else {
+                this._dndButton.remove_style_class_name('fluent-dnd-active');
+            }
+        }
+        if (this._notifEmptySubLabel) {
+            this._notifEmptySubLabel.visible = dndOn;
+        }
+    }
+
+    _applyCalendarCollapsedState() {
+        let collapsed = !!this.calendar_collapsed;
+        if (this._calCollapsibleBox) {
+            this._calCollapsibleBox.visible = !collapsed;
+        }
+        if (this._collapseIcon) {
+            this._collapseIcon.icon_name = collapsed ? 'pan-up-symbolic' : 'pan-down-symbolic';
+        }
+        if (this._calCard) {
+            if (collapsed) {
+                this._calCard.add_style_class_name('fluent-cal-collapsed');
+            } else {
+                this._calCard.remove_style_class_name('fluent-cal-collapsed');
+            }
+        }
+        this._updateFlyoutHeights();
+    }
+
+    _updateFlyoutHeights() {
+        if (!this._notifScrollView || !this._notifEmptyBox || !this._notifCard || !this._calCard) return;
+        if (!this.actor || !this.actor.get_stage()) return;
+
+        let usableHeight = 760;
+        try {
+            let monitor = Main.layoutManager.findMonitorForActor(this.actor) || Main.layoutManager.primaryMonitor;
+            if (monitor) {
+                let panels = Main.panelManager.getPanelsInMonitor(monitor.index) || [];
+                let reservedVertical = 0;
+                for (let p of panels) {
+                    if (!p.getIsVisible()) continue;
+                    if (p.panelPosition === PopupMenu.PanelLoc.top || p.panelPosition === PopupMenu.PanelLoc.bottom) {
+                        let ph = (typeof p.get_height === 'function') ? p.get_height() : (p.actor ? p.actor.height : 0);
+                        reservedVertical += ph;
+                    }
+                }
+                if (reservedVertical === 0) {
+                    reservedVertical = this._panelHeight || 44;
+                }
+                // 6px top + 6px bottom menu shell padding + 4px safety margin
+                usableHeight = Math.max(460, monitor.height - reservedVertical - 16);
+            }
+        } catch (e) {
+            // Use fallback usableHeight
+        }
+
+        // Measure Calendar card height so Notifications card fills the rest of the display
+        let calHeight = 0;
+        try {
+            let [, , , natH] = this._calCard.get_preferred_size();
+            calHeight = natH || 0;
+        } catch (e) {
+            calHeight = 0;
+        }
+        if (calHeight <= 0) {
+            let collapsed = !!this.calendar_collapsed;
+            let eventsVisible = !!(this._eventsWrapper && this._eventsWrapper.visible);
+            calHeight = collapsed ? 96 : (eventsVisible ? 540 : 390);
+        }
+
+        // 10px spacing between the two stacked cards
+        let notifCardHeight = Math.max(180, usableHeight - calHeight - 10);
+        // Reserve ~54px for the Notifications header inside the card
+        let notifBodyHeight = Math.max(120, notifCardHeight - 54);
+
+        this._notifCard.set_style(`height: ${notifCardHeight}px; min-height: ${notifCardHeight}px; max-height: ${notifCardHeight}px;`);
+        this._notifScrollView.set_style(`height: ${notifBodyHeight}px; min-height: ${notifBodyHeight}px; max-height: ${notifBodyHeight}px;`);
+        this._notifEmptyBox.set_style(`height: ${notifBodyHeight}px; min-height: ${notifBodyHeight}px;`);
+
+        this._syncNotifScrollPolicy(notifBodyHeight);
+    }
+
+    _syncNotifScrollPolicy(maxBodyHeight) {
+        if (!this._notifScrollView || !this._notificationbin) return;
+
+        let needsScroll = false;
+        if (this.notifications.length > 0) {
+            try {
+                let [, natH] = this._notificationbin.get_preferred_height(354);
+                needsScroll = natH > maxBodyHeight;
+            } catch (e) {
+                needsScroll = false;
+            }
+        }
+
+        this._notifScrollView.set_policy(
+            St.PolicyType.NEVER,
+            needsScroll ? St.PolicyType.AUTOMATIC : St.PolicyType.NEVER
+        );
+
+        let itemWidth = needsScroll ? 316 : 332;
+        for (let notif of this.notifications) {
+            if (!notif || notif._destroyed) continue;
+            if (notif.actor) notif.actor.set_width(itemWidth);
+            if (notif._table) notif._table.set_width(itemWidth);
+        }
+    }
+
+    _onNotificationAdded(_mtray, notification) {
+        if (this.ignoreTransientNotifications && notification.isTransient) {
+            notification.destroy();
+            return;
+        }
+
+        notification.actor.unparent();
+        let existingIndex = this.notifications.indexOf(notification);
+        if (existingIndex !== -1) {
+            if (notification._destroyed) {
+                this.notifications.splice(existingIndex, 1);
+            } else {
+                notification._inNotificationBin = true;
+                global.reparentActor(notification.actor, this._notificationbin);
+                if (notification._timeLabel) notification._timeLabel.show();
+            }
+            this._updateNotificationUI();
+            return;
+        } else if (notification._destroyed) {
+            return;
+        }
+
+        notification._inNotificationBin = true;
+        this.notifications.push(notification);
+        this._notificationbin.add_actor(notification.actor);
+        notification.actor._parent_container = this._notificationbin;
+        notification.actor.set_style_class_name('fluent-notif-wrapper');
+        notification.actor.set_style('padding: 0; margin: 0; background-color: transparent; background-image: none; border: none; box-shadow: none;');
+        notification.actor.set_width(332);
+        if (notification._table) {
+            notification._table.name = 'fluent-notification';
+            notification._table.add_style_class_name('fluent-notif-table');
+            notification._table.set_width(332);
+            notification._table.set_style('min-width: 0;');
+        }
+        if (notification._bannerBox) {
+            notification._bannerBox.set_style('spacing: 4px; padding-bottom: 4px;');
+        }
+
+        notification.connect('scrolling-changed', (_notif, scrolling) => {
+            if (this.menu) this.menu.passEvents = scrolling;
+        });
+        notification.connect('destroy', () => {
+            let idx = this.notifications.indexOf(notification);
+            if (idx !== -1) {
+                this.notifications.splice(idx, 1);
+            }
+            this._updateNotificationUI();
+        });
+
+        if (notification._timeLabel) {
+            notification._timeLabel.show();
+        }
+        this._updateNotificationTimestamps();
+        this._updateNotificationUI();
+    }
+
+    _reorderNotifications() {
+        if (!this._notificationbin) return;
+        let ordered = this.notifications.slice();
+        if (this.showNewestFirst) {
+            ordered.reverse();
+        }
+
+        let children = this._notificationbin.get_children();
+        for (let child of children) {
+            this._notificationbin.remove_child(child);
+        }
+        for (let notif of ordered) {
+            if (notif && notif.actor && !notif._destroyed) {
+                this._notificationbin.add_child(notif.actor);
+            }
+        }
+    }
+
+    _updateNotificationTimestamps() {
+        let use24h = this.desktop_settings ? this.desktop_settings.get_boolean("clock-use-24h") : false;
+        for (let notification of this.notifications) {
+            if (notification && notification._timeLabel && notification._timestamp) {
+                notification._timeLabel.clutter_text.set_markup(
+                    formatNotificationTime(notification._timestamp, use24h)
+                );
+            }
+        }
+    }
+
+    _stopCriticalPulse() {
+        if (this._criticalPulseId > 0) {
+            Mainloop.source_remove(this._criticalPulseId);
+            this._criticalPulseId = 0;
+        }
+        this._criticalPulseOn = false;
+        if (this._panelNotifIcon) {
+            this._panelNotifIcon.remove_style_class_name('fluent-notif-critical-alt');
+        }
+    }
+
+    _startCriticalPulse() {
+        if (this._criticalPulseId > 0) return;
+        this._criticalPulseId = Mainloop.timeout_add_seconds(1, () => {
+            if (this._willUnmount) {
+                this._criticalPulseId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            this._criticalPulseOn = !this._criticalPulseOn;
+            if (this._panelNotifIcon) {
+                if (this._criticalPulseOn) {
+                    this._panelNotifIcon.add_style_class_name('fluent-notif-critical-alt');
+                } else {
+                    this._panelNotifIcon.remove_style_class_name('fluent-notif-critical-alt');
+                }
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _updateNotificationUI() {
+        try {
+            let count = this.notifications.length;
+            let dndOn = !this._notificationsEnabled;
+
+            if (count > 0) {
+                this._reorderNotifications();
+                if (this._notifScrollView) this._notifScrollView.show();
+                if (this._notifEmptyBox) this._notifEmptyBox.hide();
+                if (this._clearAllButton) this._clearAllButton.show();
+            } else {
+                if (this._notifScrollView) this._notifScrollView.hide();
+                if (this._notifEmptyBox) this._notifEmptyBox.show();
+                if (this._clearAllButton) this._clearAllButton.hide();
+            }
+
+            // Compute max urgency
+            let maxUrgency = -1;
+            for (let notif of this.notifications) {
+                if (notif.urgency > maxUrgency) {
+                    maxUrgency = notif.urgency;
+                }
+            }
+            let isCritical = (count > 0 && maxUrgency === Urgency.CRITICAL);
+
+            // Panel bell / DND icon display (left of clock)
+            if (this._notifBadgeBox) {
+                this._panelDndIcon.hide();
+                this._panelNotifIcon.hide();
+                this._panelNotifIcon.remove_style_class_name('fluent-notif-has-unread');
+                this._panelNotifIcon.remove_style_class_name('fluent-notif-critical');
+
+                if (dndOn) {
+                    this._panelDndIcon.show();
+                    this._notifBadgeBox.show();
+                    this._stopCriticalPulse();
+                } else if (count > 0) {
+                    this._panelNotifIcon.show();
+                    this._panelNotifIcon.add_style_class_name('fluent-notif-has-unread');
+                    if (isCritical) {
+                        this._panelNotifIcon.add_style_class_name('fluent-notif-critical');
+                        this._startCriticalPulse();
+                    } else {
+                        this._stopCriticalPulse();
+                    }
+                    this._notifBadgeBox.show();
+                } else if (this.showEmptyNotificationIcon) {
+                    this._panelNotifIcon.show();
+                    this._notifBadgeBox.show();
+                    this._stopCriticalPulse();
+                } else {
+                    this._notifBadgeBox.hide();
+                    this._stopCriticalPulse();
+                }
+            }
+
+            this._updateFlyoutHeights();
+            this._updateTooltip();
+            if (this._notificationbin) {
+                this._notificationbin.queue_relayout();
+            }
+        } catch (e) {
+            global.logError(e);
+        }
+    }
+
+    _clearAllNotifications() {
+        let count = this.notifications.length;
+        if (count > 0) {
+            for (let i = count - 1; i >= 0; i--) {
+                let notif = this.notifications[i];
+                if (notif && notif.actor && notif.actor.get_parent() === this._notificationbin) {
+                    this._notificationbin.remove_actor(notif.actor);
+                }
+                if (notif) {
+                    notif.destroy(NotificationDestroyedReason.DISMISSED);
+                }
+            }
+        }
+        this.notifications = [];
+        this._updateNotificationUI();
+    }
+
+    _setKeybinding() {
+        if (typeof Main.keybindingManager.addXletHotKey === 'function') {
+            Main.keybindingManager.addXletHotKey(this, "fluent-calendar-open", this.keyOpen, Lang.bind(this, this._openMenu));
+            Main.keybindingManager.addXletHotKey(this, "fluent-notifications-open", this.keyNotificationsOpen, Lang.bind(this, this._openMenu));
+            Main.keybindingManager.addXletHotKey(this, "fluent-notifications-clear", this.keyClear, Lang.bind(this, this._clearAllNotifications));
+        } else {
+            Main.keybindingManager.addHotKey("fluent-calendar-open-" + this.instance_id, this.keyOpen, Lang.bind(this, this._openMenu));
+            Main.keybindingManager.addHotKey("fluent-notifications-open-" + this.instance_id, this.keyNotificationsOpen, Lang.bind(this, this._openMenu));
+            Main.keybindingManager.addHotKey("fluent-notifications-clear-" + this.instance_id, this.keyClear, Lang.bind(this, this._clearAllNotifications));
+        }
+    }
+
+    _clockNotify() {
         this._updateClockAndDate();
     }
 
-    on_applet_clicked(event) {
+    on_applet_clicked() {
         this._openMenu();
     }
 
     _openMenu() {
-        this.menu.toggle();
+        try {
+            this._updateNotificationTimestamps();
+            this._updateFlyoutHeights();
+            this.menu.toggle();
+        } catch (e) {
+            global.logError(`${UUID}: _openMenu failed: ${e}`);
+        }
     }
 
     _onSettingsChanged() {
         this._updateFormatString();
         this._updateClockAndDate();
         this._labelBin.resetLatch();
-        this.event_list.actor.visible = this.events_manager.is_active();
+        let eventsActive = this.events_manager.is_active();
+        if (this._eventsWrapper) {
+            this._eventsWrapper.visible = eventsActive;
+        }
+        this.event_list.actor.visible = eventsActive;
         this.events_manager.select_date(this._calendar.getSelectedDate(), true);
+        this._updateFlyoutHeights();
     }
 
     on_custom_format_button_pressed() {
         Util.spawnCommandLine("xdg-open https://cinnamon-spices.linuxmint.com/strftime.php");
+    }
+
+    on_btn_open_notification_settings_clicked() {
+        Util.spawnCommandLine("cinnamon-settings notifications");
     }
 
     _onLaunchSettings() {
@@ -412,11 +1025,6 @@ class CinnamonCalendarApplet extends Applet.Applet {
 
         if (this.use_custom_format) {
             let custom_format = this.custom_format;
-
-            /* The frequency that the clock updates is based on the format string.
-             * Thus, when the tooltip is displayed, we join the regular custom format string
-             * with the custom tooltip format. That way, the format string is guaranteed
-             * to contain whatever has the finest resolution between them. */
             if (this._is_entered) {
                 custom_format += this.custom_tooltip_format;
             }
@@ -430,17 +1038,9 @@ class CinnamonCalendarApplet extends Applet.Applet {
             let show_seconds = this.desktop_settings.get_boolean("clock-show-seconds");
 
             if (use_24h) {
-                if (show_seconds) {
-                    this.clock.set_format_string("%H%n%M%n%S");
-                } else {
-                    this.clock.set_format_string("%H%n%M%");
-                }
+                this.clock.set_format_string(show_seconds ? "%H%n%M%n%S" : "%H%n%M%");
             } else {
-                if (show_seconds) {
-                    this.clock.set_format_string("%l%n%M%n%S");
-                } else {
-                    this.clock.set_format_string("%l%n%M%");
-                }
+                this.clock.set_format_string(show_seconds ? "%l%n%M%n%S" : "%l%n%M%");
             }
         } else {
             let { timeFormat, dateFormat, showDate } = this._getStackedFormats();
@@ -531,10 +1131,24 @@ class CinnamonCalendarApplet extends Applet.Applet {
     _updatePanelTheme() {
         if (!this.actor || this.actor.is_finalized()) return;
         let isDark = this._detectPanelIsDark();
-        let themeClass = isDark ? 'fluent-panel-dark' : 'fluent-panel-light';
+        this._isDarkTheme = isDark;
+
+        let panelClass = isDark ? 'fluent-panel-dark' : 'fluent-panel-light';
         this.actor.remove_style_class_name('fluent-panel-dark');
         this.actor.remove_style_class_name('fluent-panel-light');
-        this.actor.add_style_class_name(themeClass);
+        this.actor.add_style_class_name(panelClass);
+
+        let flyoutClass = isDark ? 'fluent-dark' : 'fluent-light';
+        if (this._flyoutStack && !this._flyoutStack.is_finalized()) {
+            this._flyoutStack.remove_style_class_name('fluent-dark');
+            this._flyoutStack.remove_style_class_name('fluent-light');
+            this._flyoutStack.add_style_class_name(flyoutClass);
+        }
+        if (this.menu && this.menu.actor && !this.menu.actor.is_finalized()) {
+            this.menu.setCustomStyleClass(isDark
+                ? 'fluent-calendar-menu fluent-shell-dark'
+                : 'fluent-calendar-menu fluent-shell-light');
+        }
     }
 
     _onPanelThemeChanged() {
@@ -562,13 +1176,46 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this._labelBin.resetLatch();
     }
 
-    _events_manager_ready(em) {
-        this.event_list.actor.visible = this.events_manager.is_active();
+    _events_manager_ready() {
+        let active = this.events_manager.is_active();
+        if (this._eventsWrapper) this._eventsWrapper.visible = active;
+        this.event_list.actor.visible = active;
         this.events_manager.select_date(this._calendar.getSelectedDate(), true);
+        this._updateFlyoutHeights();
     }
 
-    _has_calendars_changed(em) {
-        this.event_list.actor.visible = this.events_manager.is_active();
+    _has_calendars_changed() {
+        let active = this.events_manager.is_active();
+        if (this._eventsWrapper) this._eventsWrapper.visible = active;
+        this.event_list.actor.visible = active;
+        this._updateFlyoutHeights();
+    }
+
+    _updateTooltip() {
+        if (!this.clock) return;
+        let dateFormattedTooltip = this.clock.get_clock_for_format(DATE_FORMAT_FULL);
+        if (dateFormattedTooltip) {
+            dateFormattedTooltip = dateFormattedTooltip.capitalize();
+        } else {
+            dateFormattedTooltip = '';
+        }
+
+        if (this.use_custom_format) {
+            dateFormattedTooltip = this.clock.get_clock_for_format(this.custom_tooltip_format);
+            if (dateFormattedTooltip === null) {
+                global.logError("Fluent Calendar applet: bad tooltip time format string - check your string.");
+                dateFormattedTooltip = this.clock.get_clock_for_format("~CLOCK FORMAT ERROR~ %l:%M %p");
+            }
+        }
+
+        let lines = [dateFormattedTooltip];
+        if (!this._notificationsEnabled) {
+            lines.push(_("Do Not Disturb is on"));
+        } else if (this.notifications.length > 0) {
+            lines.push(ngettext("%d notification", "%d notifications", this.notifications.length).format(this.notifications.length));
+        }
+
+        this.set_applet_tooltip(lines.join('\n'));
     }
 
     _updateClockAndDate() {
@@ -595,8 +1242,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
 
             if (!this.use_custom_format) {
                 label_string = label_string.capitalize();
-            }
-            else if (this._is_entered) {
+            } else if (this._is_entered) {
                 label_string = this.clock.get_clock_for_format(this.custom_format);
             }
 
@@ -607,31 +1253,20 @@ class CinnamonCalendarApplet extends Applet.Applet {
             }
         }
 
-        this.go_home_button.reactive = !this._calendar.todaySelected();
-        if (this._calendar.todaySelected()) {
-            this.go_home_button.reactive = false;
-            this.go_home_button.set_style_class_name("calendar-today-home-button");
+        let todaySelected = this._calendar.todaySelected();
+        this.go_home_button.reactive = !todaySelected;
+        if (todaySelected) {
+            this.go_home_button.remove_style_class_name('fluent-cal-date-btn-enabled');
         } else {
-            this.go_home_button.reactive = true;
-            this.go_home_button.set_style_class_name("calendar-today-home-button-enabled");
+            this.go_home_button.add_style_class_name('fluent-cal-date-btn-enabled');
         }
 
-        let dateFormattedTooltip = this.clock.get_clock_for_format(DATE_FORMAT_FULL).capitalize();
-        if (this.use_custom_format) {
-            dateFormattedTooltip = this.clock.get_clock_for_format(this.custom_tooltip_format);
-            if (dateFormattedTooltip === null) {
-                global.logError("Fluent Calendar applet: bad tooltip time format string - check your string.");
-                dateFormattedTooltip = this.clock.get_clock_for_format("~CLOCK FORMAT ERROR~ %l:%M %p");
-            }
+        let headerDate = this.clock.get_clock_for_format(DATE_FORMAT_HEADER);
+        if (headerDate) {
+            this._dateHeaderLabel.set_text(headerDate.capitalize());
         }
 
-        let dateFormattedShort = this.clock.get_clock_for_format(DATE_FORMAT_SHORT).capitalize();
-        let dayFormatted = this.clock.get_clock_for_format(DAY_FORMAT).capitalize();
-
-        this._day.set_text(dayFormatted);
-        this._date.set_text(dateFormattedShort);
-        this.set_applet_tooltip(dateFormattedTooltip);
-
+        this._updateTooltip();
         this.events_manager.select_date(this._calendar.getSelectedDate());
     }
 
@@ -639,30 +1274,47 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this._onPanelThemeChanged();
         this._onSettingsChanged();
 
-        if (this.clock_notify_id == 0) {
+        if (this.clock_notify_id === 0) {
             this.clock_notify_id = this.clock.connect("notify::clock", () => this._clockNotify());
         }
 
-        if (this.theme_set_id == 0) {
+        if (this.theme_set_id === 0) {
             this.theme_set_id = Main.themeManager.connect("theme-set", () => this._onThemeSet());
         }
 
-        if (this.panel_edit_mode_id == 0) {
+        if (this.panel_edit_mode_id === 0) {
             this.panel_edit_mode_id = global.settings.connect("changed::panel-edit-mode", () => this._onPanelEditModeChanged());
+        }
+
+        if (this._messageTraySignalId === 0) {
+            this._messageTraySignalId = Main.messageTray.connect('notify-applet-update', Lang.bind(this, this._onNotificationAdded));
+        }
+
+        if (!this._handledNotificationsRegistered) {
+            MessageTray.extensionsHandlingNotifications++;
+            this._handledNotificationsRegistered = true;
         }
 
         /* Populates the calendar so our menu allocation is correct for animation */
         this.events_manager.start_events();
         this._resetCalendar();
+        this._updateNotificationUI();
     }
 
     on_applet_removed_from_panel() {
         this._willUnmount = true;
+        this._stopCriticalPulse();
+
         if (typeof Main.keybindingManager.removeXletHotKey === 'function') {
             Main.keybindingManager.removeXletHotKey(this, "fluent-calendar-open");
+            Main.keybindingManager.removeXletHotKey(this, "fluent-notifications-open");
+            Main.keybindingManager.removeXletHotKey(this, "fluent-notifications-clear");
         } else {
             Main.keybindingManager.removeHotKey("fluent-calendar-open-" + this.instance_id);
+            Main.keybindingManager.removeHotKey("fluent-notifications-open-" + this.instance_id);
+            Main.keybindingManager.removeHotKey("fluent-notifications-clear-" + this.instance_id);
         }
+
         if (this.clock_notify_id > 0) {
             this.clock.disconnect(this.clock_notify_id);
             this.clock_notify_id = 0;
@@ -674,6 +1326,14 @@ class CinnamonCalendarApplet extends Applet.Applet {
         if (this.panel_edit_mode_id > 0) {
             global.settings.disconnect(this.panel_edit_mode_id);
             this.panel_edit_mode_id = 0;
+        }
+        if (this._messageTraySignalId > 0) {
+            Main.messageTray.disconnect(this._messageTraySignalId);
+            this._messageTraySignalId = 0;
+        }
+        if (this._notifSettings && this._notifSettingsId > 0) {
+            this._notifSettings.disconnect(this._notifSettingsId);
+            this._notifSettingsId = 0;
         }
         if (this._portalSettings && this._portalColorSchemeId > 0) {
             this._portalSettings.disconnect(this._portalColorSchemeId);
@@ -693,6 +1353,14 @@ class CinnamonCalendarApplet extends Applet.Applet {
             Gio.DBus.system.signal_unsubscribe(this._sleepSignalId);
             this._sleepSignalId = 0;
         }
+
+        if (this._handledNotificationsRegistered) {
+            MessageTray.extensionsHandlingNotifications = Math.max(0, MessageTray.extensionsHandlingNotifications - 1);
+            this._handledNotificationsRegistered = false;
+            if (MessageTray.extensionsHandlingNotifications === 0) {
+                this._clearAllNotifications();
+            }
+        }
     }
 
     _installEdgeSnapPositioning() {
@@ -701,8 +1369,9 @@ class CinnamonCalendarApplet extends Applet.Applet {
             let [xPos, yPos] = origCalcPos();
             if (this.orientation === St.Side.BOTTOM || this.orientation === St.Side.TOP) {
                 let monitor = Main.layoutManager.findMonitorForActor(this.actor);
-                let [, , natWidth] = this.menu.actor.get_preferred_size();
-                if (monitor && natWidth > 0) {
+                let [minWidth, , natWidth] = this.menu.actor.get_preferred_size();
+                let menuWidth = Math.max(minWidth, natWidth);
+                if (monitor && menuWidth > 0) {
                     let x1 = monitor.x;
                     let x2 = monitor.x + monitor.width;
                     let panels = Main.panelManager.getPanelsInMonitor(monitor.index) || [];
@@ -713,10 +1382,11 @@ class CinnamonCalendarApplet extends Applet.Applet {
                         else if (p.panelPosition === PopupMenu.PanelLoc.right) x2 -= pw;
                     }
                     if (this.locationLabel === 'right') {
-                        xPos = x2 - natWidth;
+                        xPos = x2 - menuWidth;
                     } else if (this.locationLabel === 'left') {
                         xPos = x1;
                     }
+                    xPos = Math.max(x1, Math.min(xPos, x2 - menuWidth));
                 }
             }
             return [xPos, yPos];
@@ -727,8 +1397,12 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this.menu = new Applet.AppletPopupMenu(this, this.orientation);
         this._installEdgeSnapPositioning();
         this.menuManager.addMenu(this.menu);
+        this.menu.setCustomStyleClass('fluent-calendar-menu');
+        if (this.menu.box) {
+            this.menu.box.add_style_class_name('fluent-calendar-menu-box');
+        }
 
-        // Whenever the menu is opened, select today
+        // Whenever the menu is opened, select today & refresh notification timestamps
         this.menu.connect('open-state-changed', Lang.bind(this, function (menu, isOpen) {
             if (this.actor && !this.actor.is_finalized()) {
                 this.actor.remove_style_class_name('fluent-panel-pressed');
@@ -740,6 +1414,8 @@ class CinnamonCalendarApplet extends Applet.Applet {
             }
             if (isOpen) {
                 this._resetCalendar();
+                this._updateNotificationTimestamps();
+                this._updateFlyoutHeights();
                 this.events_manager.select_date(this._calendar.getSelectedDate(), true);
             }
         }));

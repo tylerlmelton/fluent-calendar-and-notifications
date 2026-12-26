@@ -184,14 +184,18 @@ var Calendar = class Calendar {
         // Start off with the current date
         this._selectedDate = new Date();
 
-        this.actor = new St.Table({ homogeneous: false,
-                                    style_class: 'calendar',
-                                    reactive: true });
+        this.actor = new St.BoxLayout({ vertical: true,
+                                        style_class: 'fluent-calendar-container',
+                                        reactive: true });
+
+        this._table = new St.Table({ homogeneous: false,
+                                     style_class: 'calendar',
+                                     reactive: true });
 
         this.actor.connect('scroll-event',
                            Lang.bind(this, this._onScroll));
 
-        this._buildHeader ();
+        this._buildHeader();
     }
 
     _events_updated(events_manager) {
@@ -271,80 +275,109 @@ var Calendar = class Calendar {
     _buildHeader() {
         let offsetCols = this.show_week_numbers ? 1 : 0;
         this.actor.destroy_all_children();
+        this._table = new St.Table({ homogeneous: false,
+                                     style_class: 'calendar',
+                                     reactive: true });
+        this._table.connect('style-changed', Lang.bind(this, this._onStyleChange));
 
-        // Top line of the calendar '<| September |> <| 2009 |>'
-        this._topBoxMonth = new St.BoxLayout();
-        this._topBoxYear = new St.BoxLayout();
+        // Windows 11 style month/year header: "December 2026" on left, up/down arrows on right
+        this._topBar = new St.BoxLayout({
+            style_class: 'fluent-cal-nav-row'
+        });
 
-        if (this._headerMonthFirst) {
-            this.actor.add(this._topBoxMonth,
-                       {row: 0, col: 0, col_span: offsetCols + 4});
-            this.actor.add(this._topBoxYear,
-                       {row: 0, col: offsetCols + 4, col_span: 3});
-        } else {
-            this.actor.add(this._topBoxMonth,
-                       {row: 0, col: offsetCols + 3, col_span: 4});
-            this.actor.add(this._topBoxYear,
-                       {row: 0, col: 0, col_span: offsetCols + 3});
-        }
+        this._monthYearLabel = new St.Label({
+            style_class: 'fluent-cal-month-year',
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        this._topBar.add(this._monthYearLabel, {
+            expand: true,
+            x_fill: true,
+            x_align: St.Align.START,
+            y_align: St.Align.MIDDLE
+        });
 
-        this.actor.connect('style-changed', Lang.bind(this, this._onStyleChange));
+        let navButtons = new St.BoxLayout({
+            style_class: 'fluent-cal-nav-buttons',
+            y_align: Clutter.ActorAlign.CENTER
+        });
 
-        let back = new St.Button({ style_class: 'calendar-change-month-back' });
-        this._topBoxMonth.add(back);
-        back.connect('clicked', Lang.bind(this, this._onPrevMonthButtonClicked));
+        let prevBtn = new St.Button({
+            style_class: 'fluent-cal-nav-btn',
+            can_focus: true,
+            child: new St.Icon({
+                icon_name: 'pan-up-symbolic',
+                icon_type: St.IconType.SYMBOLIC,
+                icon_size: 14
+            })
+        });
+        prevBtn.connect('clicked', () => this._onPrevMonthButtonClicked());
+        prevBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 3) {
+                this._onPrevYearButtonClicked();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
 
-        this._monthLabel = new St.Label({style_class: 'calendar-month-label'});
-        this._topBoxMonth.add(this._monthLabel, { expand: true, x_fill: false, x_align: St.Align.MIDDLE });
+        let nextBtn = new St.Button({
+            style_class: 'fluent-cal-nav-btn',
+            can_focus: true,
+            child: new St.Icon({
+                icon_name: 'pan-down-symbolic',
+                icon_type: St.IconType.SYMBOLIC,
+                icon_size: 14
+            })
+        });
+        nextBtn.connect('clicked', () => this._onNextMonthButtonClicked());
+        nextBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 3) {
+                this._onNextYearButtonClicked();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
 
-        let forward = new St.Button({ style_class: 'calendar-change-month-forward' });
-        this._topBoxMonth.add(forward);
-        forward.connect('clicked', Lang.bind(this, this._onNextMonthButtonClicked));
+        navButtons.add_actor(prevBtn);
+        navButtons.add_actor(nextBtn);
+        this._topBar.add(navButtons, {
+            expand: false,
+            x_align: St.Align.END,
+            y_align: St.Align.MIDDLE
+        });
 
-        back = new St.Button({style_class: 'calendar-change-month-back'});
-        this._topBoxYear.add(back);
-        back.connect('clicked', Lang.bind(this, this._onPrevYearButtonClicked));
-
-        this._yearLabel = new St.Label({style_class: 'calendar-month-label'});
-        this._topBoxYear.add(this._yearLabel, {expand: true, x_fill: false, x_align: St.Align.MIDDLE});
-
-        forward = new St.Button({style_class: 'calendar-change-month-forward'});
-        this._topBoxYear.add(forward);
-        forward.connect('clicked', Lang.bind(this, this._onNextYearButtonClicked));
+        this.actor.add(this._topBar, { x_fill: true, expand: false });
+        this.actor.add(this._table, { x_fill: true, expand: true });
 
         // Add weekday labels...
-        //
-        // We need to figure out the abbreviated localized names for the days of the week;
-        // we do this by just getting the next 7 days starting from right now and then putting
-        // them in the right cell in the table. It doesn't matter if we add them in order
         let iter = new Date(this._selectedDate);
         iter.setSeconds(0); // Leap second protection. Hah!
         iter.setHours(12);
         for (let i = 0; i < 7; i++) {
-            let styleClass = 'calendar-day-base calendar-day-heading';
+            let styleClass = 'calendar-day-base calendar-day-heading fluent-cal-day-heading';
             if (_isWorkDay(iter))
                 styleClass += ' calendar-work-day';
             else
                 styleClass += ' calendar-nonwork-day';
 
-            // Could use iter.toLocaleFormat('%a') but that normally gives three characters
-            // and we want, ideally, a single character for e.g. S M T W T F S
             let customDayAbbrev = _getCalendarDayAbbreviation(iter.getDay());
+            if (customDayAbbrev.length === 3 && /^[A-Za-z]{3}$/.test(customDayAbbrev)) {
+                customDayAbbrev = customDayAbbrev.slice(0, 2);
+            }
             let label = new St.Label({ style_class: styleClass, text: customDayAbbrev });
-            this.actor.add(label,
-                           { row: 1,
-                             col: offsetCols + (7 + iter.getDay() - this._weekStart) % 7,
-                             x_fill: false, x_align: St.Align.MIDDLE });
+            this._table.add(label,
+                            { row: 0,
+                              col: offsetCols + (7 + iter.getDay() - this._weekStart) % 7,
+                              x_fill: false, x_align: St.Align.MIDDLE });
             iter.setTime(iter.getTime() + MSECS_IN_DAY);
         }
 
         // All the children after this are days, and get removed when we update the calendar
-        this._firstDayIndex = this.actor.get_n_children();
+        this._firstDayIndex = this._table.get_n_children();
     }
 
     _onStyleChange(actor, event) {
         // width of a digit in pango units
-        this._digitWidth = _getDigitWidth(this.actor) / Pango.SCALE;
+        this._digitWidth = _getDigitWidth(this._table) / Pango.SCALE;
         this._setWeekdateHeaderWidth();
     }
 
@@ -410,13 +443,16 @@ var Calendar = class Calendar {
     _update(forceReload) {
         let now = new Date();
 
-        this._monthLabel.text = this._selectedDate.toLocaleFormat('%OB').capitalize();
-        this._yearLabel.text = this._selectedDate.toLocaleFormat('%Y');
+        let monthStr = this._selectedDate.toLocaleFormat('%OB').capitalize();
+        let yearStr = this._selectedDate.toLocaleFormat('%Y');
+        this._monthYearLabel.text = this._headerMonthFirst
+            ? `${monthStr} ${yearStr}`
+            : `${yearStr} ${monthStr}`;
 
-        // Remove everything but the topBox and the weekday labels
-        let children = this.actor.get_children();
+        // Remove everything but the weekday labels
+        let children = this._table.get_children();
         for (let i = this._firstDayIndex; i < children.length; i++)
-            this.actor.remove_actor(children[i]);
+            this._table.remove_actor(children[i]);
 
         // Start at the beginning of the week before the start of the month
         let beginDate = new Date(this._selectedDate);
@@ -427,7 +463,7 @@ var Calendar = class Calendar {
         beginDate.setTime(beginDate.getTime() - daysToWeekStart * MSECS_IN_DAY);
 
         let iter = new Date(beginDate);
-        let row = 2;
+        let row = 1;
 
         while (true) {
             let group = new Cinnamon.Stack();
@@ -450,21 +486,18 @@ var Calendar = class Calendar {
 
             let iterStr = iter.toUTCString();
             button.connect('clicked', Lang.bind(this, function(b) {
-                if (!this.events_enabled) {
-                    return;
-                }
                 let newlySelectedDate = new Date(iterStr);
                 this.setDate(newlySelectedDate, false);
             }));
 
-            let styleClass = 'calendar-day-base calendar-day';
+            let styleClass = 'calendar-day-base calendar-day fluent-cal-day';
             if (_isWorkDay(iter))
                 styleClass += ' calendar-work-day';
             else
                 styleClass += ' calendar-nonwork-day';
 
             // Hack used in lieu of border-collapse - see cinnamon.css
-            if (row == 2)
+            if (row == 1)
                 styleClass = 'calendar-day-top ' + styleClass;
             if (iter.getDay() == this._weekStart)
                 styleClass = 'calendar-day-left ' + styleClass;
@@ -483,14 +516,14 @@ var Calendar = class Calendar {
             button.style_class = styleClass;
 
             let offsetCols = this.show_week_numbers ? 1 : 0;
-            this.actor.add(group,
-                           { row: row, col: offsetCols + (7 + iter.getDay() - this._weekStart) % 7 });
+            this._table.add(group,
+                            { row: row, col: offsetCols + (7 + iter.getDay() - this._weekStart) % 7 });
 
             if (this.show_week_numbers && iter.getDay() == 4) {
                 let label = new St.Label({ text: iter.toLocaleFormat('%V'),
                                            style_class: 'calendar-day-base calendar-week-number'});
-                this.actor.add(label,
-                               { row: row, col: 0, y_align: St.Align.MIDDLE });
+                this._table.add(label,
+                                { row: row, col: 0, y_align: St.Align.MIDDLE });
             }
 
             let color_set = this.events_manager.get_colors_for_date(iter);
@@ -519,7 +552,7 @@ var Calendar = class Calendar {
                 row++;
                 // We always stop after placing 6 rows, even if month fits in 4
                 // to prevent issues with jumping controls, see #226
-                if (row > 7) {
+                if (row > 6) {
                     break;
                 }
             }
