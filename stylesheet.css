@@ -274,7 +274,7 @@
     box-shadow: none;
 }
 
-.fluent-notif-list #fluent-notification,
+.fluent-notif-list #fluent-notif-card-item,
 .fluent-notif-list .fluent-notif-table {
     border-radius: 8px;
     background-image: none;
@@ -285,13 +285,13 @@
     transition-duration: 100ms;
 }
 
-.fluent-notif-list #fluent-notification #notification-body,
+.fluent-notif-list #fluent-notif-card-item #notification-body,
 .fluent-notif-list .fluent-notif-table #notification-body {
     spacing: 4px;
     padding-top: 2px;
 }
 
-.fluent-notif-list #fluent-notification .notification-button,
+.fluent-notif-list #fluent-notif-card-item .notification-button,
 .fluent-notif-list .fluent-notif-table .notification-button,
 .fluent-notif-list .notification-button {
     border-radius: 5px;
@@ -498,7 +498,7 @@
     color: rgba(243, 243, 243, 0.48);
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notification,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .fluent-notif-table {
     background-color: rgba(255, 255, 255, 0.055);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -506,13 +506,25 @@
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notification:hover,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item:hover,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .fluent-notif-table:hover {
     background-color: rgba(255, 255, 255, 0.085);
     border-color: rgba(255, 255, 255, 0.12);
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notification .notification-button,
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #fluent-notif-card-item,
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list .fluent-notif-table {
+    background-color: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #fluent-notif-card-item:hover,
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list .fluent-notif-table:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item .notification-button,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .notification-button {
     background-color: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.10);
@@ -520,7 +532,7 @@
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notification .notification-button:hover,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item .notification-button:hover,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .notification-button:hover {
     background-color: rgba(255, 255, 255, 0.14);
 }
@@ -669,7 +681,7 @@
     color: rgba(26, 26, 26, 0.48);
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notification,
+.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .fluent-notif-table {
     background-color: rgba(255, 255, 255, 0.85);
     border: 1px solid rgba(0, 0, 0, 0.08);
@@ -677,13 +689,26 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notification:hover,
+.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item:hover,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .fluent-notif-table:hover {
     background-color: rgba(255, 255, 255, 0.98);
     border-color: rgba(0, 0, 0, 0.12);
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notification .notification-button,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #fluent-notif-card-item,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table {
+    background-color: transparent;
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    box-shadow: none;
+}
+
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #fluent-notif-card-item:hover,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table:hover {
+    background-color: rgba(0, 0, 0, 0.04);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item .notification-button,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .notification-button {
     background-color: rgba(0, 0, 0, 0.04);
     border: 1px solid rgba(0, 0, 0, 0.09);
@@ -691,7 +716,7 @@
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notification .notification-button:hover,
+.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item .notification-button:hover,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .notification-button:hover {
     background-color: rgba(0, 0, 0, 0.08);
 }

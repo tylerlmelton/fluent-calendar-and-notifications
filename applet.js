@@ -774,7 +774,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
         notification.actor.set_style('padding: 0; margin: 0; background-color: transparent; background-image: none; border: none; box-shadow: none;');
         notification.actor.set_width(332);
         if (notification._table) {
-            notification._table.name = 'fluent-notification';
+            notification._table.name = 'fluent-notif-card-item';
             notification._table.add_style_class_name('fluent-notif-table');
             notification._table.set_width(332);
             notification._table.set_style('min-width: 0;');
