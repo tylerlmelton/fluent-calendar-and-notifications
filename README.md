@@ -1,5 +1,7 @@
 # Fluent Calendar & Notifications (`fluent-calendar-and-notifications@tylerlmelton`)
 
+[![Download Latest Release](https://img.shields.io/github/v/release/tylerlmelton/fluent-calendar-and-notifications?label=Download&style=for-the-badge&logo=github&color=0078D4)](https://github.com/tylerlmelton/fluent-calendar-and-notifications/releases/latest)
+
 A Windows 11 Fluent-styled combined **Notification Center** and **collapsible Calendar** applet with a stacked taskbar clock for the **Cinnamon** desktop environment, combining Cinnamon's built-in `calendar@cinnamon.org` and `notifications@cinnamon.org`.
 
 ## Screenshots
