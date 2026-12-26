@@ -606,6 +606,9 @@ class CinnamonCalendarApplet extends Applet.Applet {
         // Stack order: Notifications on top, Calendar on bottom (Windows 11)
         this._flyoutStack.add(this._notifCard, { expand: true, x_fill: true, y_fill: true });
         this._flyoutStack.add(this._calCard, { expand: false, x_fill: true, y_fill: false });
+
+        // Expose individual card actors for multi-card blur extensions (e.g., CinnaFrost)
+        this.menu._blurCinnamonTargets = [this._notifCard, this._calCard];
     }
 
     _initNotificationSettings() {
