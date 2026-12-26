@@ -1400,6 +1400,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this.menu.setCustomStyleClass('fluent-calendar-menu');
         if (this.menu.box) {
             this.menu.box.add_style_class_name('fluent-calendar-menu-box');
+            this.menu.box.set_style('border-radius: 10px;');
         }
 
         // Whenever the menu is opened, select today & refresh notification timestamps
@@ -1413,6 +1414,14 @@ class CinnamonCalendarApplet extends Applet.Applet {
                 }
             }
             if (isOpen) {
+                let blurActive = !!(this.menu && this.menu.blurCinnamonSignalManager);
+                if (this._flyoutStack && !this._flyoutStack.is_finalized()) {
+                    if (blurActive) {
+                        this._flyoutStack.add_style_class_name('fluent-blur-active');
+                    } else {
+                        this._flyoutStack.remove_style_class_name('fluent-blur-active');
+                    }
+                }
                 this._resetCalendar();
                 this._updateNotificationTimestamps();
                 this._updateFlyoutHeights();
