@@ -338,7 +338,8 @@ class CinnamonCalendarApplet extends Applet.Applet {
             style_class: 'fluent-flyout-stack',
             vertical: true,
             width: 356,
-            clip_to_allocation: true
+            clip_to_allocation: true,
+            style: 'spacing: 6px;'
         });
         this.menu.addActor(this._flyoutStack);
 
@@ -702,8 +703,8 @@ class CinnamonCalendarApplet extends Applet.Applet {
             calHeight = collapsed ? 96 : (eventsVisible ? 540 : 390);
         }
 
-        // 10px spacing between the two stacked cards
-        let notifCardHeight = Math.max(180, usableHeight - calHeight - 10);
+        // 6px spacing between the two stacked cards (matches the 6px floating panel gap)
+        let notifCardHeight = Math.max(180, usableHeight - calHeight - 6);
         // Reserve ~54px for the Notifications header inside the card
         let notifBodyHeight = Math.max(120, notifCardHeight - 54);
 
