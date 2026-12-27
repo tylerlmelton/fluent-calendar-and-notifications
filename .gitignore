@@ -12,3 +12,11 @@ Thumbs.db
 *.backup*
 *.orig
 *.log
+
+# Build & packaging outputs
+dist/
+debian/.debhelper/
+debian/cinnamon-applet-fluent-calendar-and-notifications/
+debian/files
+debian/*.substvars
+debian/debhelper-build-stamp

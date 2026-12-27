@@ -1,0 +1,17 @@
+cinnamon-applet-fluent-calendar-and-notifications (1.1.0-1) unstable; urgency=medium
+
+  * Add Debian/Ubuntu PPA packaging (debian/, Makefile, scripts/build-ppa.sh).
+  * Add automatic CinnaFrost / Blur Cinnamon support with rounded corners,
+    multi-card blur targets, and transparent notification cards under blur.
+  * Match 6px gap between cards to the floating panel gap.
+  * Add screenshots and download button to README.
+  * Bump version to 1.1.0.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sun, 27 Dec 2026 14:33:00 -0600
+
+cinnamon-applet-fluent-calendar-and-notifications (1.0.0-1) unstable; urgency=medium
+
+  * Initial release combining Cinnamon calendar and notifications into a
+    Windows 11 Fluent 2 stacked flyout applet.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sat, 26 Dec 2026 12:55:00 -0600

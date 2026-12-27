@@ -1,0 +1,29 @@
+Source: cinnamon-applet-fluent-calendar-and-notifications
+Section: x11
+Priority: optional
+Maintainer: Tyler Melton <tylerlmelton@gmail.com>
+Build-Depends:
+ debhelper-compat (= 13),
+Standards-Version: 4.6.2
+Homepage: https://github.com/tylerlmelton/fluent-calendar-and-notifications
+Vcs-Browser: https://github.com/tylerlmelton/fluent-calendar-and-notifications
+Vcs-Git: https://github.com/tylerlmelton/fluent-calendar-and-notifications.git
+Rules-Requires-Root: no
+
+Package: cinnamon-applet-fluent-calendar-and-notifications
+Architecture: all
+Depends:
+ ${misc:Depends},
+ cinnamon,
+Suggests:
+ cinnamon-extension-cinnafrost,
+ gnome-calendar,
+Description: Windows 11 Fluent-style calendar and notification center for Cinnamon
+ Fluent Calendar & Notifications (fluent-calendar-and-notifications@tylerlmelton)
+ is a combined notification center and collapsible calendar applet with a
+ stacked taskbar clock for the Cinnamon desktop environment.
+ .
+ Features include a two-card Fluent 2 flyout with CinnaFrost and Blur Cinnamon
+ multi-card blur support, native Cinnamon notification capture with Do Not
+ Disturb and Clear All controls, a collapsible calendar with Evolution Data
+ Server events, flexible stacked date formats, and configurable hotkeys.
