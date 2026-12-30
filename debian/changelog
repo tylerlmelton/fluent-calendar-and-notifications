@@ -1,3 +1,16 @@
+cinnamon-applet-fluent-calendar-and-notifications (1.1.1-1) unstable; urgency=medium
+
+  * Respect system accent color via FreeDesktop portal (with live D-Bus
+    updates) and Cinnamon theme CSS fallback for today/selected calendar
+    days, active Do Not Disturb button, and panel unread bell icon.
+  * Preserve Cinnamon's #notification actor identity and clean up list
+    styles on removal so updated notifications render cleanly as toasts.
+  * Restyle notification items in the flyout as clean, borderless rounded
+    boxes with subtle contrast against the card surface.
+  * Bump version to 1.1.1.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Tue, 29 Dec 2026 18:42:00 -0600
+
 cinnamon-applet-fluent-calendar-and-notifications (1.1.0-1) unstable; urgency=medium
 
   * Add Debian/Ubuntu PPA packaging (debian/, Makefile, scripts/build-ppa.sh).

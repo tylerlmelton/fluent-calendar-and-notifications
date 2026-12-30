@@ -274,10 +274,14 @@
     box-shadow: none;
 }
 
-.fluent-notif-list #fluent-notif-card-item,
+.fluent-notif-list #notification,
 .fluent-notif-list .fluent-notif-table {
+    min-width: 0;
     border-radius: 8px;
+    border: none;
+    box-shadow: none;
     background-image: none;
+    background-gradient-direction: none;
     padding: 12px 14px;
     margin: 0;
     spacing-rows: 6px;
@@ -285,13 +289,13 @@
     transition-duration: 100ms;
 }
 
-.fluent-notif-list #fluent-notif-card-item #notification-body,
+.fluent-notif-list #notification #notification-body,
 .fluent-notif-list .fluent-notif-table #notification-body {
     spacing: 4px;
     padding-top: 2px;
 }
 
-.fluent-notif-list #fluent-notif-card-item .notification-button,
+.fluent-notif-list #notification .notification-button,
 .fluent-notif-list .fluent-notif-table .notification-button,
 .fluent-notif-list .notification-button {
     border-radius: 5px;
@@ -498,33 +502,34 @@
     color: rgba(243, 243, 243, 0.48);
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #notification,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .fluent-notif-table {
-    background-color: rgba(255, 255, 255, 0.055);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.08);
+    border: none;
     color: #f3f3f3;
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item:hover,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #notification:hover,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .fluent-notif-table:hover {
-    background-color: rgba(255, 255, 255, 0.085);
-    border-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.12);
+    border: none;
 }
 
-.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #fluent-notif-card-item,
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #notification,
 .fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list .fluent-notif-table {
-    background-color: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.09);
+    border: none;
+    box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #fluent-notif-card-item:hover,
+.fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list #notification:hover,
 .fluent-flyout-stack.fluent-dark.fluent-blur-active .fluent-notif-list .fluent-notif-table:hover {
-    background-color: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.16);
+    background-color: rgba(255, 255, 255, 0.14);
+    border: none;
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item .notification-button,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #notification .notification-button,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .notification-button {
     background-color: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.10);
@@ -532,7 +537,7 @@
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-dark .fluent-notif-list #fluent-notif-card-item .notification-button:hover,
+.fluent-flyout-stack.fluent-dark .fluent-notif-list #notification .notification-button:hover,
 .fluent-flyout-stack.fluent-dark .fluent-notif-list .notification-button:hover {
     background-color: rgba(255, 255, 255, 0.14);
 }
@@ -681,34 +686,34 @@
     color: rgba(26, 26, 26, 0.48);
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item,
+.fluent-flyout-stack.fluent-light .fluent-notif-list #notification,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .fluent-notif-table {
-    background-color: rgba(255, 255, 255, 0.85);
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    background-color: rgba(0, 0, 0, 0.055);
+    border: none;
     color: #1a1a1a;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item:hover,
-.fluent-flyout-stack.fluent-light .fluent-notif-list .fluent-notif-table:hover {
-    background-color: rgba(255, 255, 255, 0.98);
-    border-color: rgba(0, 0, 0, 0.12);
-}
-
-.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #fluent-notif-card-item,
-.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table {
-    background-color: transparent;
-    border: 1px solid rgba(0, 0, 0, 0.10);
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #fluent-notif-card-item:hover,
-.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table:hover {
-    background-color: rgba(0, 0, 0, 0.04);
-    border-color: rgba(0, 0, 0, 0.14);
+.fluent-flyout-stack.fluent-light .fluent-notif-list #notification:hover,
+.fluent-flyout-stack.fluent-light .fluent-notif-list .fluent-notif-table:hover {
+    background-color: rgba(0, 0, 0, 0.09);
+    border: none;
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item .notification-button,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #notification,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table {
+    background-color: rgba(0, 0, 0, 0.06);
+    border: none;
+    box-shadow: none;
+}
+
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list #notification:hover,
+.fluent-flyout-stack.fluent-light.fluent-blur-active .fluent-notif-list .fluent-notif-table:hover {
+    background-color: rgba(0, 0, 0, 0.10);
+    border: none;
+}
+
+.fluent-flyout-stack.fluent-light .fluent-notif-list #notification .notification-button,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .notification-button {
     background-color: rgba(0, 0, 0, 0.04);
     border: 1px solid rgba(0, 0, 0, 0.09);
@@ -716,7 +721,7 @@
     box-shadow: none;
 }
 
-.fluent-flyout-stack.fluent-light .fluent-notif-list #fluent-notif-card-item .notification-button:hover,
+.fluent-flyout-stack.fluent-light .fluent-notif-list #notification .notification-button:hover,
 .fluent-flyout-stack.fluent-light .fluent-notif-list .notification-button:hover {
     background-color: rgba(0, 0, 0, 0.08);
 }

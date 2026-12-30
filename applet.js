@@ -35,6 +35,58 @@ const EventView = Me.imports.eventView;
 const DATE_FORMAT_HEADER = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("%A, %B %-e"));
 const DATE_FORMAT_FULL = CinnamonDesktop.WallClock.lctime_format("cinnamon", _("%A, %B %-e, %Y"));
 
+function clampByte(v) {
+    return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function mixRgb(r, g, b, target, factor) {
+    return {
+        r: clampByte(r + (target - r) * factor),
+        g: clampByte(g + (target - g) * factor),
+        b: clampByte(b + (target - b) * factor)
+    };
+}
+
+function getColorSaturation(color) {
+    let r = color.red / 255.0;
+    let g = color.green / 255.0;
+    let b = color.blue / 255.0;
+    let max = Math.max(r, g, b);
+    let min = Math.min(r, g, b);
+    if (max === 0) return 0;
+    return (max - min) / max;
+}
+
+function buildAccentPalette(r, g, b, isDark) {
+    r = clampByte(r);
+    g = clampByte(g);
+    b = clampByte(b);
+
+    let luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+    let isBright = luminance > 0.58;
+
+    let hover = isDark
+        ? mixRgb(r, g, b, 255, 0.14)
+        : (luminance > 0.7 ? mixRgb(r, g, b, 0, 0.10) : mixRgb(r, g, b, 255, 0.12));
+
+    let iconRgb = { r, g, b };
+    if (isDark && luminance < 0.34) {
+        iconRgb = mixRgb(r, g, b, 255, 0.30);
+    } else if (!isDark && luminance > 0.72) {
+        iconRgb = mixRgb(r, g, b, 0, 0.28);
+    }
+
+    return {
+        r, g, b,
+        css: `rgb(${r}, ${g}, ${b})`,
+        hoverCss: `rgb(${hover.r}, ${hover.g}, ${hover.b})`,
+        iconCss: `rgb(${iconRgb.r}, ${iconRgb.g}, ${iconRgb.b})`,
+        fg: isBright ? '#0e141a' : '#ffffff',
+        selectedBg: `rgba(${r}, ${g}, ${b}, ${isDark ? 0.14 : 0.11})`,
+        selectedHoverBg: `rgba(${r}, ${g}, ${b}, ${isDark ? 0.22 : 0.17})`
+    };
+}
+
 function formatNotificationTime(origTime, use24h) {
     if (!origTime) return '';
     let now = new Date();
@@ -129,6 +181,9 @@ class CinnamonCalendarApplet extends Applet.Applet {
             this._willUnmount = false;
             this._portalSettings = null;
             this._portalColorSchemeId = 0;
+            this._portalAccentRgbId = 0;
+            this._portalAccentSubId = 0;
+            this._accentRgb = null;
             this._isDarkTheme = true;
 
             // Notifications state
@@ -279,7 +334,8 @@ class CinnamonCalendarApplet extends Applet.Applet {
             this._desktopSettingsIds = [
                 this.desktop_settings.connect("changed::clock-use-24h", () => this._onSettingsChanged()),
                 this.desktop_settings.connect("changed::clock-show-seconds", () => this._onSettingsChanged()),
-                this.desktop_settings.connect("changed::clock-show-date", () => this._onSettingsChanged())
+                this.desktop_settings.connect("changed::clock-show-date", () => this._onSettingsChanged()),
+                this.desktop_settings.connect("changed::gtk-theme", () => this._refreshAccentColor())
             ];
 
             this._loginManager = null;
@@ -324,6 +380,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
             }));
 
             this._updatePanelTheme();
+            this._refreshAccentColor();
             this._applyCalendarCollapsedState();
             this._updateDndUI();
             this._updateNotificationUI();
@@ -389,6 +446,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
             child: this._dndIcon
         });
         this._dndButton.connect('clicked', () => this._toggleDoNotDisturb());
+        this._dndButton.connect('notify::hover', () => this._updateDndButtonStyle());
         notifHeaderActions.add_actor(this._dndButton);
 
         this._clearAllButton = new St.Button({
@@ -420,6 +478,16 @@ class CinnamonCalendarApplet extends Applet.Applet {
             style_class: 'fluent-notif-list',
             vertical: true,
             x_expand: true
+        });
+        this._notificationbin.connect('actor-removed', (_bin, actor) => {
+            if (this._reorderingNotifications || !actor || actor.is_finalized()) return;
+            actor.remove_style_class_name('fluent-notif-wrapper');
+            actor.set_width(-1);
+            let child = (typeof actor.get_child === 'function') ? actor.get_child() : null;
+            if (child && !child.is_finalized()) {
+                child.remove_style_class_name('fluent-notif-table');
+                child.set_width(-1);
+            }
         });
 
         this._notifScrollView = new St.ScrollView({
@@ -633,6 +701,18 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this._notifSettings.set_boolean('display-notifications', nextEnabled);
     }
 
+    _updateDndButtonStyle() {
+        if (!this._dndButton || this._dndButton.is_finalized()) return;
+        let dndOn = !this._notificationsEnabled;
+        if (dndOn) {
+            let accent = this._getAccentPalette();
+            let bg = this._dndButton.hover ? accent.hoverCss : accent.css;
+            this._dndButton.set_style(`background-color: ${bg}; border-color: ${bg}; color: ${accent.fg};`);
+        } else {
+            this._dndButton.set_style(null);
+        }
+    }
+
     _updateDndUI() {
         let dndOn = !this._notificationsEnabled;
         if (this._dndButton) {
@@ -641,6 +721,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
             } else {
                 this._dndButton.remove_style_class_name('fluent-dnd-active');
             }
+            this._updateDndButtonStyle();
         }
         if (this._notifEmptySubLabel) {
             this._notifEmptySubLabel.visible = dndOn;
@@ -739,8 +820,10 @@ class CinnamonCalendarApplet extends Applet.Applet {
         let itemWidth = needsScroll ? 316 : 332;
         for (let notif of this.notifications) {
             if (!notif || notif._destroyed) continue;
-            if (notif.actor) notif.actor.set_width(itemWidth);
-            if (notif._table) notif._table.set_width(itemWidth);
+            if (notif.actor && notif.actor.get_parent() === this._notificationbin) {
+                notif.actor.set_width(itemWidth);
+                if (notif._table) notif._table.set_width(itemWidth);
+            }
         }
     }
 
@@ -750,19 +833,28 @@ class CinnamonCalendarApplet extends Applet.Applet {
             return;
         }
 
+        if (notification._destroyed) {
+            let destroyedIdx = this.notifications.indexOf(notification);
+            if (destroyedIdx !== -1) {
+                this.notifications.splice(destroyedIdx, 1);
+                this._updateNotificationUI();
+            }
+            return;
+        }
+
         notification.actor.unparent();
         let existingIndex = this.notifications.indexOf(notification);
         if (existingIndex !== -1) {
-            if (notification._destroyed) {
-                this.notifications.splice(existingIndex, 1);
-            } else {
-                notification._inNotificationBin = true;
-                global.reparentActor(notification.actor, this._notificationbin);
-                if (notification._timeLabel) notification._timeLabel.show();
+            notification._inNotificationBin = true;
+            global.reparentActor(notification.actor, this._notificationbin);
+            notification.actor.add_style_class_name('fluent-notif-wrapper');
+            notification.actor.set_width(332);
+            if (notification._table) {
+                notification._table.add_style_class_name('fluent-notif-table');
+                notification._table.set_width(332);
             }
+            if (notification._timeLabel) notification._timeLabel.show();
             this._updateNotificationUI();
-            return;
-        } else if (notification._destroyed) {
             return;
         }
 
@@ -770,17 +862,11 @@ class CinnamonCalendarApplet extends Applet.Applet {
         this.notifications.push(notification);
         this._notificationbin.add_actor(notification.actor);
         notification.actor._parent_container = this._notificationbin;
-        notification.actor.set_style_class_name('fluent-notif-wrapper');
-        notification.actor.set_style('padding: 0; margin: 0; background-color: transparent; background-image: none; border: none; box-shadow: none;');
+        notification.actor.add_style_class_name('fluent-notif-wrapper');
         notification.actor.set_width(332);
         if (notification._table) {
-            notification._table.name = 'fluent-notif-card-item';
             notification._table.add_style_class_name('fluent-notif-table');
             notification._table.set_width(332);
-            notification._table.set_style('min-width: 0;');
-        }
-        if (notification._bannerBox) {
-            notification._bannerBox.set_style('spacing: 4px; padding-bottom: 4px;');
         }
 
         notification.connect('scrolling-changed', (_notif, scrolling) => {
@@ -808,14 +894,19 @@ class CinnamonCalendarApplet extends Applet.Applet {
             ordered.reverse();
         }
 
-        let children = this._notificationbin.get_children();
-        for (let child of children) {
-            this._notificationbin.remove_child(child);
-        }
-        for (let notif of ordered) {
-            if (notif && notif.actor && !notif._destroyed) {
-                this._notificationbin.add_child(notif.actor);
+        let currentChildren = new Set(this._notificationbin.get_children());
+        this._reorderingNotifications = true;
+        try {
+            for (let child of currentChildren) {
+                this._notificationbin.remove_child(child);
             }
+            for (let notif of ordered) {
+                if (notif && notif.actor && !notif._destroyed && currentChildren.has(notif.actor)) {
+                    this._notificationbin.add_child(notif.actor);
+                }
+            }
+        } finally {
+            this._reorderingNotifications = false;
         }
     }
 
@@ -914,6 +1005,7 @@ class CinnamonCalendarApplet extends Applet.Applet {
                     this._notifBadgeBox.hide();
                     this._stopCriticalPulse();
                 }
+                this._updatePanelNotifIconAccent();
             }
 
             this._updateFlyoutHeights();
@@ -1055,15 +1147,233 @@ class CinnamonCalendarApplet extends Applet.Applet {
     _initPortalThemeWatcher() {
         try {
             let schemaSource = Gio.SettingsSchemaSource.get_default();
-            if (schemaSource && schemaSource.lookup('org.x.apps.portal', true)) {
+            let portalSchema = schemaSource ? schemaSource.lookup('org.x.apps.portal', true) : null;
+            if (portalSchema) {
                 this._portalSettings = new Gio.Settings({ schema_id: 'org.x.apps.portal' });
                 this._portalColorSchemeId = this._portalSettings.connect(
                     'changed::color-scheme',
                     () => this._onPanelThemeChanged()
                 );
+                if (portalSchema.has_key('accent-rgb')) {
+                    this._portalAccentRgbId = this._portalSettings.connect(
+                        'changed::accent-rgb',
+                        () => this._refreshAccentColor()
+                    );
+                }
             }
         } catch (e) {
             this._portalSettings = null;
+        }
+
+        try {
+            this._portalAccentSubId = Gio.DBus.session.signal_subscribe(
+                'org.freedesktop.portal.Desktop',
+                'org.freedesktop.portal.Settings',
+                'SettingChanged',
+                '/org/freedesktop/portal/desktop',
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (_conn, _sender, _path, _iface, _signal, params) => {
+                    if (this._willUnmount) return;
+                    try {
+                        let ns = params.get_child_value(0).get_string()[0];
+                        let key = params.get_child_value(1).get_string()[0];
+                        if (ns === 'org.freedesktop.appearance' && key === 'accent-color') {
+                            let parsed = this._unpackPortalAccent(params.get_child_value(2));
+                            if (parsed) {
+                                this._setAccentRgb(parsed);
+                            } else {
+                                this._applyThemeAccentFallback();
+                            }
+                        }
+                    } catch (e) {
+                        // Ignore malformed portal signals
+                    }
+                }
+            );
+        } catch (e) {
+            this._portalAccentSubId = 0;
+        }
+    }
+
+    _unpackPortalAccent(variant) {
+        let cur = variant;
+        for (let depth = 0; depth < 6 && cur instanceof GLib.Variant; depth++) {
+            let type = cur.get_type_string();
+            if (type === '(ddd)') {
+                let [r, g, b] = cur.deep_unpack();
+                if (r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1) {
+                    return {
+                        r: Math.round(r * 255),
+                        g: Math.round(g * 255),
+                        b: Math.round(b * 255)
+                    };
+                }
+                return null;
+            }
+            if (type === 'v' || type.startsWith('(')) {
+                cur = cur.get_child_value(0);
+            } else {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    _probeThemeAccentColor() {
+        const probeColor = (ctor, pseudoClass, reader, requireSaturation) => {
+            let parent = Main.uiGroup || global.stage;
+            if (!parent) return null;
+            let actor = null;
+            try {
+                actor = ctor();
+                if (pseudoClass) actor.add_style_pseudo_class(pseudoClass);
+                actor.hide();
+                parent.add_actor(actor);
+                actor.ensure_style();
+                let color = reader(actor.get_theme_node());
+                if (color && color.alpha >= 120 && (!requireSaturation || getColorSaturation(color) >= 0.12)) {
+                    return { r: color.red, g: color.green, b: color.blue };
+                }
+            } catch (e) {
+                return null;
+            } finally {
+                if (actor) {
+                    try { actor.destroy(); } catch (e) {}
+                }
+            }
+            return null;
+        };
+
+        let probes = [
+            () => probeColor(
+                () => new St.Entry({ name: 'menu-search-entry', reactive: false }),
+                null,
+                (node) => {
+                    let [found, color] = node.lookup_color('selection-background-color', false);
+                    return found ? color : null;
+                },
+                false
+            ),
+            () => probeColor(
+                () => new St.DrawingArea({ style_class: 'slider', reactive: false }),
+                null,
+                (node) => {
+                    let [found, color] = node.lookup_color('-slider-active-background-color', false);
+                    return found ? color : null;
+                },
+                false
+            ),
+            () => probeColor(
+                () => new St.Widget({ style_class: 'grouped-window-list-badge', reactive: false }),
+                null,
+                (node) => node.get_background_color(),
+                true
+            ),
+            () => probeColor(
+                () => new St.Widget({ style_class: 'calendar-today', reactive: false }),
+                null,
+                (node) => node.get_background_color(),
+                true
+            ),
+            () => probeColor(
+                () => new St.Widget({ style_class: 'sound-button', reactive: false }),
+                'active',
+                (node) => node.get_background_color(),
+                true
+            )
+        ];
+
+        for (let runProbe of probes) {
+            let color = runProbe();
+            if (color) return color;
+        }
+        return null;
+    }
+
+    _setAccentRgb(rgb) {
+        if (!rgb) return;
+        if (this._accentRgb &&
+            this._accentRgb.r === rgb.r &&
+            this._accentRgb.g === rgb.g &&
+            this._accentRgb.b === rgb.b) {
+            return;
+        }
+        this._accentRgb = rgb;
+        this._applyAccentTheme();
+    }
+
+    _applyThemeAccentFallback() {
+        let probed = this._probeThemeAccentColor();
+        if (probed) {
+            this._setAccentRgb(probed);
+        } else if (this._accentRgb !== null) {
+            this._accentRgb = null;
+            this._applyAccentTheme();
+        }
+    }
+
+    _refreshAccentColor() {
+        if (this._willUnmount) return;
+        try {
+            Gio.DBus.session.call(
+                'org.freedesktop.portal.Desktop',
+                '/org/freedesktop/portal/desktop',
+                'org.freedesktop.portal.Settings',
+                'Read',
+                new GLib.Variant('(ss)', ['org.freedesktop.appearance', 'accent-color']),
+                new GLib.VariantType('(v)'),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                (conn, res) => {
+                    if (this._willUnmount) return;
+                    try {
+                        let reply = conn.call_finish(res);
+                        let parsed = this._unpackPortalAccent(reply);
+                        if (parsed) {
+                            this._setAccentRgb(parsed);
+                            return;
+                        }
+                    } catch (e) {
+                        // Portal unavailable or accent-color unsupported — fall back to Cinnamon theme
+                    }
+                    this._applyThemeAccentFallback();
+                }
+            );
+        } catch (e) {
+            this._applyThemeAccentFallback();
+        }
+    }
+
+    _getAccentPalette() {
+        if (this._accentRgb) {
+            return buildAccentPalette(this._accentRgb.r, this._accentRgb.g, this._accentRgb.b, this._isDarkTheme);
+        }
+        return this._isDarkTheme
+            ? buildAccentPalette(76, 194, 255, true)
+            : buildAccentPalette(0, 103, 192, false);
+    }
+
+    _updatePanelNotifIconAccent() {
+        if (!this._panelNotifIcon || this._panelNotifIcon.is_finalized()) return;
+        let hasUnread = this._panelNotifIcon.has_style_class_name('fluent-notif-has-unread');
+        let isCritical = this._panelNotifIcon.has_style_class_name('fluent-notif-critical');
+        if (hasUnread && !isCritical) {
+            let accent = this._getAccentPalette();
+            this._panelNotifIcon.set_style(`color: ${accent.iconCss};`);
+        } else {
+            this._panelNotifIcon.set_style(null);
+        }
+    }
+
+    _applyAccentTheme() {
+        if (this._willUnmount) return;
+        let accent = this._getAccentPalette();
+        this._updateDndButtonStyle();
+        this._updatePanelNotifIconAccent();
+        if (this._calendar) {
+            this._calendar.setAccent(accent);
         }
     }
 
@@ -1153,13 +1463,16 @@ class CinnamonCalendarApplet extends Applet.Applet {
                 ? 'fluent-calendar-menu fluent-shell-dark'
                 : 'fluent-calendar-menu fluent-shell-light');
         }
+        this._applyAccentTheme();
     }
 
     _onPanelThemeChanged() {
         this._updatePanelTheme();
+        this._refreshAccentColor();
         Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
             if (this._willUnmount) return GLib.SOURCE_REMOVE;
             this._updatePanelTheme();
+            this._refreshAccentColor();
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -1342,6 +1655,14 @@ class CinnamonCalendarApplet extends Applet.Applet {
         if (this._portalSettings && this._portalColorSchemeId > 0) {
             this._portalSettings.disconnect(this._portalColorSchemeId);
             this._portalColorSchemeId = 0;
+        }
+        if (this._portalSettings && this._portalAccentRgbId > 0) {
+            this._portalSettings.disconnect(this._portalAccentRgbId);
+            this._portalAccentRgbId = 0;
+        }
+        if (this._portalAccentSubId > 0) {
+            Gio.DBus.session.signal_unsubscribe(this._portalAccentSubId);
+            this._portalAccentSubId = 0;
         }
         if (this.desktop_settings && this._desktopSettingsIds) {
             for (let id of this._desktopSettingsIds) {

@@ -155,6 +155,8 @@ var Calendar = class Calendar {
 
         this._update_id = 0;
         this._set_date_idle_id = 0;
+        this._accent = null;
+        this._dayButtons = [];
 
         this.settings.bindWithObject(this, "show-week-numbers", "show_week_numbers", this._onSettingsChange);
         this.desktop_settings = new Gio.Settings({ schema_id: DESKTOP_SCHEMA });
@@ -272,8 +274,38 @@ var Calendar = class Calendar {
                this._selectedDate.getYear() == today.getYear();
     }
 
+    setAccent(accent) {
+        this._accent = accent || null;
+        this._applyAccentToDayButtons();
+    }
+
+    _applyDayButtonAccent(button) {
+        if (!button || button.is_finalized()) return;
+        if (!this._accent) {
+            button.set_style(null);
+            return;
+        }
+        if (button._fluentIsToday) {
+            let bg = button.hover ? this._accent.hoverCss : this._accent.css;
+            button.set_style(`background-color: ${bg}; border-color: ${bg}; color: ${this._accent.fg}; font-weight: 700;`);
+        } else if (button._fluentIsSelected) {
+            let bg = button.hover ? this._accent.selectedHoverBg : this._accent.selectedBg;
+            button.set_style(`border-color: ${this._accent.css}; background-color: ${bg};`);
+        } else {
+            button.set_style(null);
+        }
+    }
+
+    _applyAccentToDayButtons() {
+        if (!this._dayButtons) return;
+        for (let button of this._dayButtons) {
+            this._applyDayButtonAccent(button);
+        }
+    }
+
     _buildHeader() {
         let offsetCols = this.show_week_numbers ? 1 : 0;
+        this._dayButtons = [];
         this.actor.destroy_all_children();
         this._table = new St.Table({ homogeneous: false,
                                      style_class: 'calendar',
@@ -450,6 +482,7 @@ var Calendar = class Calendar {
             : `${yearStr} ${monthStr}`;
 
         // Remove everything but the weekday labels
+        this._dayButtons = [];
         let children = this._table.get_children();
         for (let i = this._firstDayIndex; i < children.length; i++)
             this._table.remove_actor(children[i]);
@@ -502,18 +535,28 @@ var Calendar = class Calendar {
             if (iter.getDay() == this._weekStart)
                 styleClass = 'calendar-day-left ' + styleClass;
 
-            if (_today(iter))
+            let isToday = _today(iter);
+            let isSelected = _sameDay(this._selectedDate, iter);
+
+            if (isToday)
                 styleClass += ' calendar-today';
             else if (iter.getMonth() != this._selectedDate.getMonth())
                 styleClass += ' calendar-other-month-day';
             else
                 styleClass += ' calendar-not-today';
 
-            if (_sameDay(this._selectedDate, iter)) {
+            if (isSelected) {
                 button.add_style_pseudo_class('selected');
             }
 
             button.style_class = styleClass;
+            button._fluentIsToday = isToday;
+            button._fluentIsSelected = isSelected;
+            this._dayButtons.push(button);
+            if (isToday || isSelected) {
+                button.connect('notify::hover', () => this._applyDayButtonAccent(button));
+            }
+            this._applyDayButtonAccent(button);
 
             let offsetCols = this.show_week_numbers ? 1 : 0;
             this._table.add(group,
